@@ -3,6 +3,7 @@ package scanner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -29,7 +30,9 @@ No frontmatter here.
 `)
 
 	// File in subdirectory
-	os.MkdirAll(filepath.Join(dir, "sub"), 0755)
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(dir, "sub", "guide.md"), `---
 type: guide
 title: Sub Guide
@@ -40,13 +43,15 @@ updated: 2026-03-01
 `)
 
 	// Hidden directory should be skipped
-	os.MkdirAll(filepath.Join(dir, ".obsidian"), 0755)
+	if err := os.MkdirAll(filepath.Join(dir, ".obsidian"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(dir, ".obsidian", "config.md"), `---
 type: config
 ---
 `)
 
-	docs, err := Scan(dir)
+	docs, err := Scan(dir, func(path string, err error) { t.Errorf("skipped %s: %v", path, err) })
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -89,5 +94,32 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScanFollowsASymlinkedRoot(t *testing.T) {
+	dir := t.TempDir()
+	vault, link := filepath.Join(dir, "vault"), filepath.Join(dir, "link")
+	if err := os.Mkdir(vault, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(vault, "a.md"), "---\ntype: fix\n---\n")
+	if err := os.Symlink(vault, link); err != nil {
+		t.Skip(err)
+	}
+	docs, err := Scan(link, func(string, error) {})
+	if err != nil || len(docs) != 1 || docs[0].Path != "a.md" {
+		t.Errorf("docs = %v, %v", docs, err)
+	}
+}
+
+func TestScanReportsWhatItSkips(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "long.md"), "---\ntitle: "+strings.Repeat("x", 100_000)+"\ntype: fix\n---\n")
+	writeFile(t, filepath.Join(dir, "minified.md"), strings.Repeat("x", 100_000))
+	var skipped []string
+	docs, err := Scan(dir, func(path string, _ error) { skipped = append(skipped, filepath.Base(path)) })
+	if err != nil || len(docs) != 0 || len(skipped) != 1 || skipped[0] != "long.md" {
+		t.Errorf("docs = %v, skipped = %v, %v", docs, skipped, err)
 	}
 }

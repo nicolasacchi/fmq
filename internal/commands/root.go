@@ -1,13 +1,16 @@
 package commands
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/nicolasacchi/fmq/internal/config"
 	"github.com/nicolasacchi/fmq/internal/output"
+	"github.com/nicolasacchi/fmq/internal/scanner"
 	"github.com/spf13/cobra"
 )
 
 var (
-	version  = "dev"
 	jsonFlag bool
 	jqFlag   string
 )
@@ -21,7 +24,6 @@ var rootCmd = &cobra.Command{
 }
 
 func SetVersion(v string) {
-	version = v
 	rootCmd.Version = v
 }
 
@@ -42,11 +44,32 @@ func resolvePath(args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p := cfg.DefaultPath()
-	if p == "" {
+	if cfg.DefaultVault == "" {
 		return ".", nil
 	}
+	p := cfg.DefaultPath()
+	if p == "" {
+		return "", fmt.Errorf("default vault %q has no path in %s", cfg.DefaultVault, config.ConfigPath())
+	}
 	return p, nil
+}
+
+// scanVault reads the vault named by the arguments or the config. Files that
+// cannot be read are named on stderr: they would otherwise be missing without a
+// word.
+func scanVault(cmd *cobra.Command, args []string) ([]scanner.Document, error) {
+	path, err := resolvePath(args)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := scanner.Scan(path, func(path string, err error) {
+		reason := strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), path+": ", "")), " ")
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "skipped %s: %s\n", path, reason)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan: %w", err)
+	}
+	return docs, nil
 }
 
 func init() {

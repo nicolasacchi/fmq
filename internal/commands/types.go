@@ -1,10 +1,8 @@
 package commands
 
 import (
-	"fmt"
-
 	"github.com/nicolasacchi/fmq/internal/output"
-	"github.com/nicolasacchi/fmq/internal/scanner"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/spf13/cobra"
 )
 
@@ -21,14 +19,9 @@ Examples:
 }
 
 func runTypes(cmd *cobra.Command, args []string) error {
-	path, err := resolvePath(args)
+	docs, err := scanVault(cmd, args)
 	if err != nil {
 		return err
-	}
-
-	docs, err := scanner.Scan(path)
-	if err != nil {
-		return fmt.Errorf("scan: %w", err)
 	}
 
 	counts := make(map[string]int)
@@ -38,7 +31,7 @@ func runTypes(cmd *cobra.Command, args []string) error {
 			counts["(no type)"]++
 			continue
 		}
-		counts[fmt.Sprint(v)]++
+		counts[value.String(v)]++
 	}
 
 	return output.PrintCounts(counts, "TYPE", isJSON(), jqFlag)

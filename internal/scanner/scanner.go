@@ -2,6 +2,8 @@ package scanner
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,19 +18,37 @@ type Document struct {
 	Frontmatter map[string]any `json:"frontmatter"`
 }
 
-// Scan walks a directory recursively and returns all markdown files with frontmatter.
-func Scan(root string) ([]Document, error) {
-	root = filepath.Clean(root)
+// Scan walks a directory recursively and returns all markdown files with
+// frontmatter. Hidden directories and node_modules below root are left out; root
+// itself can have any name, and can be a symbolic link. A root that cannot be read
+// is an error. skipped is called for every file or directory that is left out
+// because it cannot be read or parsed.
+func Scan(root string, skipped func(path string, err error)) ([]Document, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() && !strings.HasSuffix(root, ".md") {
+		return nil, fmt.Errorf("%s: not a directory or a markdown file", root)
+	}
 	var docs []Document
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // skip inaccessible paths
+			if path == root {
+				return err
+			}
+			skipped(path, err)
+			return nil
 		}
 
 		if d.IsDir() {
 			name := d.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" {
+			if path != root && (strings.HasPrefix(name, ".") || name == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -38,9 +58,13 @@ func Scan(root string) ([]Document, error) {
 			return nil
 		}
 
-		fm, err := parseFrontmatter(path)
-		if err != nil || fm == nil {
-			return nil // skip files without frontmatter
+		fm, err := ParseFile(path)
+		if err != nil {
+			skipped(path, err)
+			return nil
+		}
+		if fm == nil {
+			return nil // no frontmatter
 		}
 
 		rel, _ := filepath.Rel(root, path)
@@ -54,17 +78,22 @@ func Scan(root string) ([]Document, error) {
 	return docs, err
 }
 
-func parseFrontmatter(path string) (map[string]any, error) {
+// ParseFile returns the frontmatter of a file, nil when there is none.
+func ParseFile(path string) (map[string]any, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 
 	// First line must be "---"
 	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
+		// A first line longer than the buffer is not "---" either.
+		if err := scanner.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
+			return nil, err
+		}
 		return nil, nil
 	}
 
@@ -76,6 +105,9 @@ func parseFrontmatter(path string) (map[string]any, error) {
 		}
 		sb.WriteString(line)
 		sb.WriteByte('\n')
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("frontmatter: %w", err)
 	}
 
 	if sb.Len() == 0 {

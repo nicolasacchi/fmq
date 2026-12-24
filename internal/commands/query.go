@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/nicolasacchi/fmq/internal/filter"
 	"github.com/nicolasacchi/fmq/internal/output"
 	"github.com/nicolasacchi/fmq/internal/scanner"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/spf13/cobra"
 )
 
@@ -24,10 +24,17 @@ var queryCmd = &cobra.Command{
 	Short: "Query files by frontmatter fields",
 	Long: `Query markdown files by frontmatter fields using a where clause.
 
+Operators: = != > >= < <= contains exists missing, joined with AND, OR and ( ).
+Dates and numbers are compared as such, not as text; a date without a time stands
+for the whole day. A value that is quoted in the frontmatter is text, unless it
+is a date. A path that does not exist is an error; files that cannot be parsed are
+named on stderr.
+
 Examples:
   fmq query . --where 'type=fix AND status=open'
   fmq query . --where 'tags contains caching' --sort date:desc
   fmq query . --where 'date >= 2026-03-01' --limit 10
+  fmq query . --where 'priority > 9'
   fmq query . --where 'severity=sev-2 OR severity=sev-1'
   fmq query . --where 'type=fix' --format paths`,
 	Args: cobra.MaximumNArgs(1),
@@ -35,14 +42,19 @@ Examples:
 }
 
 func runQuery(cmd *cobra.Command, args []string) error {
-	path, err := resolvePath(args)
+	sortField, sortDesc, err := parseSort(sortFlag)
 	if err != nil {
 		return err
 	}
+	switch formatFlag {
+	case "", "paths", "table":
+	default:
+		return fmt.Errorf("invalid --format %q: use paths or table (JSON: --json)", formatFlag)
+	}
 
-	docs, err := scanner.Scan(path)
+	docs, err := scanVault(cmd, args)
 	if err != nil {
-		return fmt.Errorf("scan: %w", err)
+		return err
 	}
 
 	// Filter
@@ -60,7 +72,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 
 	// Sort
 	if sortFlag != "" {
-		sortDocuments(matched, sortFlag)
+		sortDocuments(matched, sortField, sortDesc)
 	}
 
 	// Limit
@@ -78,7 +90,9 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if isJSON() {
+	// --format table also works in a pipe, unless JSON is asked for by name.
+	forceTable := formatFlag == "table" && !jsonFlag && jqFlag == ""
+	if isJSON() && !forceTable {
 		return output.PrintJSON(matched, jqFlag)
 	}
 
@@ -93,7 +107,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	output.PrintTable(rows, columns)
-	fmt.Fprintf(cmd.ErrOrStderr(), "\n%d files matched\n", len(matched))
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\n%d files matched\n", len(matched))
 	return nil
 }
 
@@ -127,29 +141,30 @@ func detectColumns(docs []scanner.Document) []string {
 	return columns
 }
 
-func sortDocuments(docs []scanner.Document, sortExpr string) {
-	parts := strings.SplitN(sortExpr, ":", 2)
-	field := parts[0]
-	desc := len(parts) > 1 && parts[1] == "desc"
+// parseSort splits field:direction. The direction is asc (default) or desc.
+func parseSort(expr string) (field string, desc bool, err error) {
+	field, dir, _ := strings.Cut(expr, ":")
+	switch strings.ToLower(dir) {
+	case "", "asc":
+		return field, false, nil
+	case "desc":
+		return field, true, nil
+	}
+	return "", false, fmt.Errorf("invalid --sort direction %q: use asc or desc", dir)
+}
 
+// sortDocuments sorts by a field. Documents without it come last in both
+// directions.
+func sortDocuments(docs []scanner.Document, field string, desc bool) {
 	sort.SliceStable(docs, func(i, j int) bool {
-		a := fmt.Sprint(docs[i].Frontmatter[field])
-		b := fmt.Sprint(docs[j].Frontmatter[field])
-
-		// Try date comparison
-		ta, ea := time.Parse("2006-01-02", a)
-		tb, eb := time.Parse("2006-01-02", b)
-		if ea == nil && eb == nil {
-			if desc {
-				return ta.After(tb)
-			}
-			return ta.Before(tb)
+		a, b := docs[i].Frontmatter[field], docs[j].Frontmatter[field]
+		if a == nil || b == nil {
+			return a != nil && b == nil
 		}
-
 		if desc {
-			return a > b
+			return value.Compare(a, b) > 0
 		}
-		return a < b
+		return value.Compare(a, b) < 0
 	})
 }
 
