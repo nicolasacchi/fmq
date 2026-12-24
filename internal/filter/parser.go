@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/nicolasacchi/fmq/internal/value"
 )
 
 // Filter evaluates whether a frontmatter map matches a condition.
@@ -257,7 +259,7 @@ func (f *containsFilter) Match(fm map[string]any) bool {
 	switch arr := v.(type) {
 	case []any:
 		for _, item := range arr {
-			if fmt.Sprint(item) == f.value {
+			if value.String(item) == f.value {
 				return true
 			}
 		}
@@ -269,6 +271,8 @@ func (f *containsFilter) Match(fm map[string]any) bool {
 		}
 	case string:
 		return strings.Contains(arr, f.value)
+	case time.Time:
+		return strings.Contains(value.String(arr), f.value)
 	}
 	return false
 }
@@ -279,65 +283,40 @@ type compareFilter struct {
 	value string
 }
 
-var dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-
 func (f *compareFilter) Match(fm map[string]any) bool {
 	raw, ok := fm[f.field]
 	if !ok || raw == nil {
 		return false
 	}
-
-	fieldStr := fmt.Sprint(raw)
-
-	// Date comparison
-	if dateRe.MatchString(f.value) {
-		ft, err1 := parseDate(fieldStr)
-		vt, err2 := parseDate(f.value)
-		if err1 == nil && err2 == nil {
-			return compareDates(ft, vt, f.op)
-		}
+	if order, ok := value.CompareLiteral(raw, f.value); ok {
+		return matchOrder(order, f.op)
 	}
 
-	// String comparison
-	return compareStrings(fieldStr, f.value, f.op)
-}
-
-func parseDate(s string) (time.Time, error) {
-	return time.Parse("2006-01-02", s)
-}
-
-func compareDates(a, b time.Time, op string) bool {
-	switch op {
+	// Text: equality ignores case, order does not.
+	text := value.String(raw)
+	switch f.op {
 	case "=":
-		return a.Equal(b)
+		return strings.EqualFold(text, f.value)
 	case "!=":
-		return !a.Equal(b)
-	case ">":
-		return a.After(b)
-	case ">=":
-		return !a.Before(b)
-	case "<":
-		return a.Before(b)
-	case "<=":
-		return !a.After(b)
+		return !strings.EqualFold(text, f.value)
 	}
-	return false
+	return matchOrder(strings.Compare(text, f.value), f.op)
 }
 
-func compareStrings(a, b, op string) bool {
+func matchOrder(order int, op string) bool {
 	switch op {
 	case "=":
-		return strings.EqualFold(a, b)
+		return order == 0
 	case "!=":
-		return !strings.EqualFold(a, b)
+		return order != 0
 	case ">":
-		return a > b
+		return order > 0
 	case ">=":
-		return a >= b
+		return order >= 0
 	case "<":
-		return a < b
+		return order < 0
 	case "<=":
-		return a <= b
+		return order <= 0
 	}
 	return false
 }

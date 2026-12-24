@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/nicolasacchi/fmq/internal/output"
-	"github.com/nicolasacchi/fmq/internal/scanner"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/spf13/cobra"
 )
 
@@ -30,14 +30,9 @@ type statsResult struct {
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
-	path, err := resolvePath(args)
+	docs, err := scanVault(cmd, args)
 	if err != nil {
 		return err
-	}
-
-	docs, err := scanner.Scan(path)
-	if err != nil {
-		return fmt.Errorf("scan: %w", err)
 	}
 
 	result := statsResult{
@@ -49,15 +44,15 @@ func runStats(cmd *cobra.Command, args []string) error {
 
 	for _, doc := range docs {
 		if v, ok := doc.Frontmatter["type"]; ok && v != nil {
-			result.Types[fmt.Sprint(v)]++
+			result.Types[value.String(v)]++
 		}
 		if v, ok := doc.Frontmatter["status"]; ok && v != nil {
-			result.Statuses[fmt.Sprint(v)]++
+			result.Statuses[value.String(v)]++
 		}
 		if v, ok := doc.Frontmatter["tags"]; ok {
 			if arr, ok := v.([]any); ok {
 				for _, item := range arr {
-					result.Tags[fmt.Sprint(item)]++
+					result.Tags[value.String(item)]++
 				}
 			}
 		}

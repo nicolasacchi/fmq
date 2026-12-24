@@ -8,6 +8,7 @@ import (
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/nicolasacchi/fmq/internal/output"
 	"github.com/nicolasacchi/fmq/internal/scanner"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/spf13/cobra"
 )
 
@@ -26,23 +27,16 @@ Examples:
 func runShow(cmd *cobra.Command, args []string) error {
 	path := args[0]
 
-	docs, err := scanner.Scan(path)
+	frontmatter, err := scanner.ParseFile(path)
 	if err != nil {
-		// If path is a file (not directory), scan parent and filter
-		docs, err = scanSingleFile(path)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
-		}
+		return fmt.Errorf("read %s: %w", path, err)
 	}
-
-	if len(docs) == 0 {
+	if frontmatter == nil {
 		return fmt.Errorf("no frontmatter found in %s", path)
 	}
 
-	doc := docs[0]
-
 	if isJSON() {
-		return output.PrintJSON(doc.Frontmatter, jqFlag)
+		return output.PrintJSON(frontmatter, jqFlag)
 	}
 
 	t := table.NewWriter()
@@ -50,7 +44,7 @@ func runShow(cmd *cobra.Command, args []string) error {
 	t.SetStyle(table.StyleLight)
 	t.AppendHeader(table.Row{"FIELD", "VALUE"})
 
-	for k, v := range doc.Frontmatter {
+	for k, v := range frontmatter {
 		t.AppendRow(table.Row{k, formatFieldValue(v)})
 	}
 
@@ -58,45 +52,16 @@ func runShow(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func scanSingleFile(path string) ([]scanner.Document, error) {
-	// For a single file, scan the directory containing it and filter by filename
-	dir := path
-	base := ""
-	if idx := strings.LastIndex(path, "/"); idx >= 0 {
-		dir = path[:idx]
-		base = path[idx+1:]
-	}
-	if dir == "" {
-		dir = "."
-	}
-
-	docs, err := scanner.Scan(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	if base != "" {
-		var filtered []scanner.Document
-		for _, doc := range docs {
-			if doc.Path == base || strings.HasSuffix(doc.Path, "/"+base) {
-				filtered = append(filtered, doc)
-			}
-		}
-		return filtered, nil
-	}
-	return docs, nil
-}
-
 func formatFieldValue(v any) string {
 	switch val := v.(type) {
 	case []any:
 		parts := make([]string, len(val))
 		for i, item := range val {
-			parts[i] = fmt.Sprint(item)
+			parts[i] = value.String(item)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	default:
-		return fmt.Sprint(val)
+		return value.String(val)
 	}
 }
 

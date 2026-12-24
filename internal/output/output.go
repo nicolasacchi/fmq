@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/tidwall/gjson"
 	"golang.org/x/term"
 )
@@ -35,7 +36,9 @@ func PrintJSON(data any, jqFilter string) error {
 		}
 		if result.IsArray() || result.IsObject() {
 			var parsed any
-			json.Unmarshal([]byte(result.Raw), &parsed)
+			if err := json.Unmarshal([]byte(result.Raw), &parsed); err != nil {
+				return err
+			}
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			return enc.Encode(parsed)
@@ -126,10 +129,10 @@ func formatValue(v any) string {
 	case []any:
 		parts := make([]string, len(val))
 		for i, item := range val {
-			parts[i] = fmt.Sprint(item)
+			parts[i] = value.String(item)
 		}
 		return strings.Join(parts, ", ")
 	default:
-		return fmt.Sprint(val)
+		return value.String(val)
 	}
 }

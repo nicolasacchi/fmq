@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/nicolasacchi/fmq/internal/output"
-	"github.com/nicolasacchi/fmq/internal/scanner"
+	"github.com/nicolasacchi/fmq/internal/value"
 	"github.com/spf13/cobra"
 )
 
@@ -28,14 +28,9 @@ func runValues(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--field is required")
 	}
 
-	path, err := resolvePath(args)
+	docs, err := scanVault(cmd, args)
 	if err != nil {
 		return err
-	}
-
-	docs, err := scanner.Scan(path)
-	if err != nil {
-		return fmt.Errorf("scan: %w", err)
 	}
 
 	counts := make(map[string]int)
@@ -48,10 +43,10 @@ func runValues(cmd *cobra.Command, args []string) error {
 		switch val := v.(type) {
 		case []any:
 			for _, item := range val {
-				counts[fmt.Sprint(item)]++
+				counts[value.String(item)]++
 			}
 		default:
-			counts[fmt.Sprint(val)]++
+			counts[value.String(val)]++
 		}
 	}
 
@@ -61,5 +56,5 @@ func runValues(cmd *cobra.Command, args []string) error {
 func init() {
 	rootCmd.AddCommand(valuesCmd)
 	valuesCmd.Flags().StringVar(&fieldFlag, "field", "", "Field name to inspect")
-	valuesCmd.MarkFlagRequired("field")
+	_ = valuesCmd.MarkFlagRequired("field")
 }
