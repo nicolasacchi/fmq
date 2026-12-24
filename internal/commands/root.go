@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nicolasacchi/clicore/cobrahelp"
+
+	"github.com/spf13/cobra"
+
 	"github.com/nicolasacchi/fmq/internal/config"
 	"github.com/nicolasacchi/fmq/internal/output"
 	"github.com/nicolasacchi/fmq/internal/scanner"
-	"github.com/spf13/cobra"
 )
 
 var (
@@ -27,8 +30,10 @@ func SetVersion(v string) {
 	rootCmd.Version = v
 }
 
+// Execute runs fmq. An unknown subcommand of a group is an error, for which cobra
+// alone prints a help page and reports success.
 func Execute() error {
-	return rootCmd.Execute()
+	return cobrahelp.Execute(rootCmd)
 }
 
 func isJSON() bool {

@@ -30,7 +30,7 @@ func run(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	os.Stdout = out
 	rootCmd.SetErr(&errOut)
 	rootCmd.SetArgs(args)
-	err = rootCmd.Execute()
+	err = Execute()
 	os.Stdout = old
 	_ = out.Close()
 	data, _ := os.ReadFile(out.Name())
@@ -185,5 +185,11 @@ func TestShowReadsOnlyTheNamedFile(t *testing.T) {
 	}
 	if out, _, err := run(t, "show", filepath.Join(dir, "b.md")); err == nil {
 		t.Errorf("a missing file printed %q", out)
+	}
+}
+
+func TestUnknownSubcommandIsAnError(t *testing.T) {
+	if _, _, err := run(t, "config", "lst"); err == nil {
+		t.Error("config lst: want an error, not a help page")
 	}
 }
